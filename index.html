@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Stromberg Christmas</title>
+<meta name="description" content="Games, puzzles and toys from the Strombergs. Merry Christmas!">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .hero { text-align: center; padding: 34px 0 22px; }
+  .hero .eyebrow { letter-spacing: .3em; text-transform: uppercase; font-size: 12px; color: var(--gold); }
+  .hero h1 { font-size: clamp(40px, 10vw, 76px); margin: 10px 0 8px; line-height: 1; }
+  .hero h1 em { font-style: italic; color: var(--gold); }
+  .hero p { max-width: 520px; margin: 0 auto; color: rgba(246,239,226,.8); line-height: 1.55; font-size: 17px; }
+
+
+  .grid { margin-top: 26px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .card {
+    display: flex; gap: 14px; align-items: center; text-decoration: none; color: var(--ink);
+    background: var(--paper); border-radius: 16px; padding: 16px;
+    box-shadow: 0 10px 24px rgba(0,0,0,.25); transition: transform .15s ease, box-shadow .15s ease;
+  }
+  .card:hover { transform: translateY(-3px) rotate(-.3deg); box-shadow: 0 16px 30px rgba(0,0,0,.35); }
+  .card .icon { flex: none; width: 64px; height: 64px; border-radius: 14px; display: grid; place-items: center; font-size: 34px; }
+  .card h3 { margin: 0; font-size: 20px; }
+  .card p { margin: 0; font-size: 14px; color: var(--muted); line-height: 1.4; }
+  .i-red { background: #f5d9d5; } .i-green { background: #d6e8dc; } .i-gold { background: #f6e6bf; } .i-blue { background: #d9e4f2; }
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="hero">
+    <div class="eyebrow">Merry Christmas from</div>
+    <h1>The <em>Strombergs</em></h1>
+    <p>You cracked the letter! I wasn't sure anybody would notice it, but you did! Enjoy some games, puzzles and toys that we've been working on!</p>
+  </header>
+
+  <div class="grid">
+    <a class="card" href="connections.html">
+      <div data-art="icon-connections" class="icon i-gold">🧩</div>
+      <div><h3>Christmas Connections</h3></div>
+    </a>
+    <a class="card" href="jingle-words.html">
+      <div data-art="icon-jingle-words" class="icon i-blue">⛄</div>
+      <div><h3>Wordle Wonderland</h3></div>
+    </a>
+    <a class="card" href="gift-tower.html">
+      <div data-art="icon-gift-tower" class="icon i-red">🎁</div>
+      <div><h3>Gift Tower</h3></div>
+    </a>
+    <a class="card" href="ornament-smash.html">
+      <div data-art="icon-ornament-smash" class="icon i-green">🎄</div>
+      <div><h3>Ornament Smash</h3></div>
+    </a>
+    <a class="card" href="snow-globe.html">
+      <div data-art="icon-snow-globe" class="icon i-blue">❄️</div>
+      <div><h3>Snow Globe</h3></div>
+    </a>
+    <a class="card" href="jingle-machine.html">
+      <div data-art="icon-jingle-machine" class="icon i-gold">🔔</div>
+      <div><h3>Jingle Machine</h3></div>
+    </a>
+  </div>
+
+</div>
+<script src="snow.js"></script>
+<script>
+// Swap in hand-drawn icons from the art folder when they exist
+document.querySelectorAll('[data-art]').forEach(el => {
+  const img = new Image();
+  img.onload = () => { el.textContent = ''; img.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;padding:5px;box-sizing:border-box'; img.alt = ''; el.style.overflow = 'hidden'; el.appendChild(img); };
+  img.src = 'art/' + el.dataset.art + '.png';
+});
+</script>
+</body>
+</html>

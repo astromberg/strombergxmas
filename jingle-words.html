@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wordle Wonderland · Stromberg Christmas</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⛄</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .tabs { display: flex; gap: 4px; background: rgba(255,255,255,.08); border-radius: 999px; padding: 4px; }
+  .tab { font: 600 14px var(--body); border: 0; cursor: pointer; min-width: 40px; height: 36px; padding: 0 12px; border-radius: 999px; background: transparent; color: var(--cream); white-space: nowrap; }
+  .tab.active { background: var(--cream); color: var(--ink); }
+  .topbar { flex-wrap: wrap; }
+  .top-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  .hint-btn { font: 600 14px var(--body); border: 0; cursor: pointer; height: 44px; padding: 0 14px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--cream); white-space: nowrap; }
+  .hint-btn:hover { background: rgba(255,255,255,.14); }
+  @media (max-width: 520px) {
+    .hint-label { display: none; }
+    .hint-btn { padding: 0; width: 44px; }
+    .top-right { gap: 6px; }
+    .tabs { gap: 2px; }
+    .tab { min-width: 30px; padding: 0 8px; }
+  }
+  .tab .check { color: #6fbf73; margin-left: 4px; }
+
+  .board { display: grid; grid-template-rows: repeat(6, 1fr); gap: 6px; width: min(320px, 82vw, calc((100svh - 330px) * .84)); min-width: 220px; margin: 14px auto 16px; }
+  .row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .row.shake { animation: shake .35s ease; }
+  @keyframes shake { 20%,60% { transform: translateX(-6px); } 40%,80% { transform: translateX(6px); } }
+  .cell {
+    aspect-ratio: 1; display: grid; place-items: center; border-radius: 8px;
+    box-shadow: inset 0 0 0 2px rgba(246,239,226,.28); font: 700 clamp(20px, 6vw, 30px) var(--body); text-transform: uppercase; color: var(--cream);
+  }
+  .cell.typed { box-shadow: inset 0 0 0 2px rgba(246,239,226,.7); }
+  .cell.s0, .key.s0 { background: #5a594e; color: #fff; box-shadow: none; }
+  .cell.s1, .key.s1 { background: var(--gold); color: var(--ink); box-shadow: none; }
+  .cell.s2, .key.s2 { background: #2f7d5b; color: #fff; box-shadow: none; }
+  .row.new .cell { animation: flip .45s ease both; }
+  @keyframes flip { 0% { transform: rotateX(90deg); } 100% { transform: rotateX(0); } }
+
+  .controls { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+  .kb { max-width: 500px; margin: 14px auto 0; display: flex; flex-direction: column; gap: 6px; }
+  .kb-row { display: flex; gap: 5px; justify-content: center; }
+  .key {
+    flex: 1; min-width: 0; max-width: 44px; height: 52px; border: 0; border-radius: 8px; cursor: pointer; padding: 0;
+    background: #efe6d4; color: var(--ink); font: 700 15px var(--body);
+  }
+  .key.wide { flex: 1.6; max-width: 70px; font-size: 12px; }
+  .key:active { transform: scale(.95); }
+
+  .toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 10; background: var(--cream); color: var(--ink); padding: 10px 16px; border-radius: 8px; font-weight: 600; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .result { text-align: center; margin-top: 6px; }
+  .result h2 { margin: 0 0 6px; font-size: 28px; }
+  .emoji { font-size: 20px; line-height: 1.25; margin: 10px 0 14px; letter-spacing: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar"><a class="back" href="index.html">← All games</a><div class="top-right"><button class="hint-btn" id="hint" aria-label="Hint">💡<span class="hint-label"> Hint</span></button><div class="tabs" id="tabs" aria-label="Choose a puzzle"></div></div></div>
+  <h1 class="page-title">Wordle Wonderland</h1>
+  <div class="board" id="board"></div>
+  <div id="play">
+    <div class="kb" id="kb"></div>
+  </div>
+  <div class="result hidden" id="result">
+    <h2 id="resultTitle"></h2>
+    <div class="emoji" id="emoji"></div>
+    <div class="controls">
+      <button class="btn ghost" id="reset">Play again</button>
+      <button class="btn red" id="next">Next puzzle →</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="snow.js"></script>
+<script>
+// Edit freely: each answer must be 5 letters.
+const WORDS = ['CAROL', 'FROST', 'ELVES', 'HOLLY', 'CANDY'];
+const TRIES = 6, LEN = 5;
+const SQ = ['⬛', '🟨', '🟩'];
+const $ = id => document.getElementById(id);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+
+let idx = 0, state, cur = '', newRow = -1;
+const fresh = () => ({ guesses: [], done: false, won: false });
+
+// 2 = right spot, 1 = in the word, 0 = not in it
+function score(g, ans) {
+  const res = Array(LEN).fill(0), left = {};
+  for (let i = 0; i < LEN; i++) { if (g[i] === ans[i]) res[i] = 2; else left[ans[i]] = (left[ans[i]] || 0) + 1; }
+  for (let i = 0; i < LEN; i++) if (res[i] !== 2 && left[g[i]] > 0) { res[i] = 1; left[g[i]]--; }
+  return res;
+}
+
+function load(i) { idx = i; state = store.get('words-' + i) || fresh(); cur = ''; renderTabs(); render(); }
+function save() { store.set('words-' + idx, state); }
+
+function renderTabs() {
+  $('tabs').innerHTML = '';
+  WORDS.forEach((_, i) => {
+    const s = store.get('words-' + i);
+    const b = document.createElement('button');
+    b.className = 'tab' + (i === idx ? ' active' : '');
+    b.innerHTML = `${i + 1}` + (s && s.done ? `<span class="check">${s.won ? '✓' : '•'}</span>` : '');
+    b.setAttribute('aria-label', `Puzzle ${i + 1}`);
+    b.onclick = () => load(i);
+    $('tabs').appendChild(b);
+  });
+}
+
+// Keyboard
+const KB = ['QWERTYUIOP', 'ASDFGHJKL', '↵ZXCVBNM⌫'];
+KB.forEach(row => {
+  const r = document.createElement('div'); r.className = 'kb-row';
+  for (const ch of row) {
+    const b = document.createElement('button');
+    const k = ch === '↵' ? 'ENTER' : ch === '⌫' ? 'BACK' : ch;
+    b.className = 'key' + (k.length > 1 ? ' wide' : '');
+    b.textContent = ch === '↵' ? 'Enter' : ch;
+    b.dataset.k = k;
+    if (k === 'BACK') b.setAttribute('aria-label', 'Delete');
+    b.onclick = () => press(k);
+    r.appendChild(b);
+  }
+  $('kb').appendChild(r);
+});
+
+function render() {
+  const ans = WORDS[idx], board = $('board');
+  board.innerHTML = '';
+  for (let r = 0; r < TRIES; r++) {
+    const row = document.createElement('div');
+    row.className = 'row' + (r === newRow ? ' new' : '');
+    const g = state.guesses[r], sc = g && score(g, ans);
+    for (let c = 0; c < LEN; c++) {
+      const d = document.createElement('div');
+      d.className = 'cell';
+      if (g) { d.textContent = g[c]; d.classList.add('s' + sc[c]); if (r === newRow) d.style.animationDelay = c * 0.1 + 's'; }
+      else if (r === state.guesses.length && !state.done && cur[c]) { d.textContent = cur[c]; d.classList.add('typed'); }
+      row.appendChild(d);
+    }
+    board.appendChild(row);
+  }
+  newRow = -1;
+  // Key colours: best result seen for each letter
+  const best = {};
+  state.guesses.forEach(g => score(g, ans).forEach((s, i) => { best[g[i]] = Math.max(best[g[i]] ?? -1, s); }));
+  document.querySelectorAll('.key').forEach(b => { b.classList.remove('s0', 's1', 's2'); if (best[b.dataset.k] !== undefined) b.classList.add('s' + best[b.dataset.k]); });
+
+  $('play').classList.toggle('hidden', state.done);
+  $('hint').classList.toggle('hidden', state.done);
+  $('result').classList.toggle('hidden', !state.done);
+  if (state.done) {
+    const n = state.guesses.length;
+    $('resultTitle').textContent = state.won ? (n <= 2 ? 'Christmas miracle! 🎄' : 'Nicely done! 🎁') : `Bah, humbug! It was ${ans} ☃️`;
+    $('emoji').innerHTML = state.guesses.map(g => score(g, ans).map(s => SQ[s]).join('')).join('<br>');
+    $('next').classList.toggle('hidden', idx === WORDS.length - 1);
+  }
+}
+
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 1600);
+}
+
+function press(k) {
+  if (state.done) return;
+  if (k === 'ENTER') return submit();
+  if (k === 'BACK') cur = cur.slice(0, -1);
+  else if (/^[A-Z]$/.test(k) && cur.length < LEN) cur += k;
+  render();
+}
+
+function submit() {
+  const ans = WORDS[idx];
+  if (cur.length < LEN) {
+    toast('Not enough letters');
+    const row = $('board').children[state.guesses.length];
+    row.classList.add('shake'); setTimeout(() => row.classList.remove('shake'), 400);
+    return;
+  }
+  newRow = state.guesses.length;
+  state.guesses.push(cur);
+  if (cur === ans) { state.done = true; state.won = true; }
+  else if (state.guesses.length >= TRIES) { state.done = true; state.won = false; }
+  cur = '';
+  save(); render(); renderTabs();
+}
+
+$('hint').onclick = () => {
+  const ans = WORDS[idx];
+  const known = new Set();
+  state.guesses.forEach(g => { for (let i = 0; i < LEN; i++) if (g[i] === ans[i]) known.add(i); });
+  const i = [...Array(LEN).keys()].find(i => !known.has(i));
+  if (i !== undefined) toast(`Letter ${i + 1} is ${ans[i]}`);
+};
+$('reset').onclick = () => { state = fresh(); cur = ''; save(); render(); renderTabs(); };
+$('next').onclick = () => load(Math.min(idx + 1, WORDS.length - 1));
+
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Enter') { e.preventDefault(); press('ENTER'); }
+  else if (e.key === 'Backspace') press('BACK');
+  else if (/^[a-z]$/i.test(e.key)) press(e.key.toUpperCase());
+});
+
+const firstOpen = WORDS.findIndex((_, i) => !(store.get('words-' + i) || {}).done);
+load(firstOpen === -1 ? 0 : firstOpen);
+</script>
+</body>
+</html>

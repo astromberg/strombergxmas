@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jingle Machine · Stromberg Christmas</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔔</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .machine {
+    max-width: 760px; margin: 0 auto; background: linear-gradient(#7a2820, #5c1e18);
+    border-radius: 22px; padding: 16px 14px 18px; box-shadow: 0 20px 50px rgba(0,0,0,.45), inset 0 2px 0 rgba(255,255,255,.12);
+  }
+  .seq { display: grid; grid-template-columns: 34px repeat(16, 1fr); gap: 4px; align-items: center; }
+  .label { font-size: 13px; text-align: center; color: rgba(246,239,226,.85); font-weight: 600; white-space: nowrap; }
+  .cell {
+    aspect-ratio: 1; border-radius: 6px; border: 0; padding: 0; cursor: pointer;
+    background: rgba(0,0,0,.28); transition: background .1s, transform .08s, box-shadow .1s;
+  }
+  .cell.beat { background: rgba(0,0,0,.4); }
+  .cell.on.bell { background: var(--gold); box-shadow: 0 0 10px rgba(227,179,74,.7); }
+  .cell.on.drum { background: var(--cream); box-shadow: 0 0 10px rgba(246,239,226,.5); }
+  .cell.on.sleigh { background: #8fd3a3; box-shadow: 0 0 10px rgba(143,211,163,.6); }
+  .cell.now { transform: scale(1.12); }
+  .cell.now:not(.on) { background: rgba(255,255,255,.14); }
+  .divider { grid-column: 1 / -1; height: 6px; }
+  .panel { display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap; margin-top: 16px; }
+  .tempo { display: flex; align-items: center; gap: 8px; font-size: 14px; color: rgba(246,239,226,.85); }
+  .tempo input { accent-color: var(--gold); width: 130px; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 12px; }
+  .chip { font: 600 13px var(--body); border: 0; border-radius: 999px; padding: 8px 12px; cursor: pointer; background: rgba(0,0,0,.25); color: var(--cream); }
+  .chip:hover { background: rgba(0,0,0,.4); }
+  .lights { display: grid; grid-template-columns: 34px repeat(16, 1fr); gap: 4px; justify-items: center; margin: -4px 0 12px; }
+  .lights .bulb:first-child { grid-column: 2; }
+  .bulb { width: 10px; height: 14px; border-radius: 50% 50% 45% 45%; opacity: .35; transition: opacity .1s; }
+  .bulb.lit { opacity: 1; box-shadow: 0 0 12px currentColor; }
+  .toast { position: fixed; left: 50%; top: 80px; transform: translateX(-50%); background: var(--cream); color: var(--ink); padding: 10px 16px; border-radius: 8px; font-weight: 600; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 520px) {
+    .machine { padding: 12px 8px 14px; border-radius: 16px; }
+    .seq, .lights { gap: 2px; grid-template-columns: 26px repeat(16, 1fr); }
+    .cell { border-radius: 4px; }
+    .label { font-size: 11px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar"><a class="back" href="index.html">← All games</a></div>
+  <h1 class="page-title" style="font-size:32px">Jingle Machine</h1>
+  <p class="sub">Tap squares to add notes, then press play. Make something merry (or chaotic).</p>
+  <div class="machine">
+    <div class="lights" id="lights"></div>
+    <div class="seq" id="seq"></div>
+    <div class="panel">
+      <button class="btn" id="play" style="min-width:110px">▶ Play</button>
+      <label class="tempo">Tempo <input type="range" id="tempo" min="70" max="200" value="140"> <span id="bpm">140</span></label>
+    </div>
+    <div class="presets">
+      <button class="chip" data-preset="jingle">🔔 Jingle Bells</button>
+      <button class="chip" data-preset="sugar">🍬 Sugar Plum Groove</button>
+      <button class="chip" data-preset="random">🎲 Surprise me</button>
+      <button class="chip" data-preset="clear">🧹 Clear</button>
+      <button class="chip" id="share">🔗 Share my beat</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="snow.js"></script>
+<script>
+const STEPS = 16;
+// Top to bottom. Bells: C major scale, high to low.
+const ROWS = [
+  { label: 'C', type: 'bell', f: 1046.5 },
+  { label: 'B', type: 'bell', f: 987.8 },
+  { label: 'A', type: 'bell', f: 880.0 },
+  { label: 'G', type: 'bell', f: 784.0 },
+  { label: 'F', type: 'bell', f: 698.5 },
+  { label: 'E', type: 'bell', f: 659.3 },
+  { label: 'D', type: 'bell', f: 587.3 },
+  { label: 'C', type: 'bell', f: 523.3 },
+  { label: '🛷', type: 'sleigh' },
+  { label: '👏', type: 'snare' },
+  { label: '🥁', type: 'kick' },
+];
+const NOTE = { C6: 0, B: 1, A: 2, G: 3, F: 4, E: 5, D: 6, C: 7 };
+let grid = ROWS.map(() => Array(STEPS).fill(false));
+
+// ── UI ──────────────────────────────────────────
+const seq = document.getElementById('seq');
+const cells = [];
+ROWS.forEach((row, r) => {
+  if (r === 8) { const d = document.createElement('div'); d.className = 'divider'; seq.appendChild(d); }
+  const l = document.createElement('div'); l.className = 'label'; l.textContent = row.label; seq.appendChild(l);
+  cells[r] = [];
+  for (let s = 0; s < STEPS; s++) {
+    const b = document.createElement('button');
+    b.className = 'cell ' + (row.type === 'bell' ? 'bell' : row.type === 'sleigh' ? 'sleigh' : 'drum') + (Math.floor(s / 4) % 2 ? ' beat' : '');
+    b.setAttribute('aria-label', `${row.label} step ${s + 1}`);
+    b.onpointerdown = e => {
+      e.preventDefault();
+      grid[r][s] = !grid[r][s];
+      paint();
+      if (grid[r][s]) { ensureAudio(); play(r, ctx.currentTime + 0.01); }
+    };
+    seq.appendChild(b); cells[r][s] = b;
+  }
+});
+const lights = document.getElementById('lights');
+const BULBS = ['#ff5a4f', '#f6d06b', '#6bd18f', '#6ba8ff'];
+for (let s = 0; s < STEPS; s++) { const b = document.createElement('div'); b.className = 'bulb'; b.style.background = b.style.color = BULBS[s % 4]; lights.appendChild(b); }
+
+function paint() { ROWS.forEach((_, r) => cells[r].forEach((c, s) => c.classList.toggle('on', grid[r][s]))); }
+function showStep(s) {
+  cells.forEach(row => row.forEach((c, i) => c.classList.toggle('now', i === s)));
+  [...lights.children].forEach((b, i) => b.classList.toggle('lit', i === s));
+}
+
+// ── Audio ───────────────────────────────────────
+let ctx, master, noiseBuf;
+function ensureAudio() {
+  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  master = ctx.createGain(); master.gain.value = 0.8;
+  const comp = ctx.createDynamicsCompressor();
+  master.connect(comp).connect(ctx.destination);
+  noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+
+function bell(f, t) {
+  // Glockenspiel-ish: a few inharmonic partials with fast decay
+  [[1, 0.5, 1.4], [2.76, 0.18, 0.5], [5.4, 0.08, 0.25], [8.93, 0.04, 0.12]].forEach(([m, v, dec]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = f * m;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v * 0.5, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + dec);
+    o.connect(g).connect(master); o.start(t); o.stop(t + dec + 0.05);
+  });
+}
+function noise(t, dur, filterType, freq, q, vol, shape) {
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf;
+  const f = ctx.createBiquadFilter(); f.type = filterType; f.frequency.value = freq; f.Q.value = q;
+  const g = ctx.createGain();
+  shape(g.gain, t, vol);
+  src.connect(f).connect(g).connect(master); src.start(t); src.stop(t + dur);
+}
+function sleigh(t) {
+  // Several tiny jingles a few ms apart
+  [0, 0.018, 0.04, 0.07].forEach((o, i) => noise(t + o, 0.2, 'bandpass', 7000 + i * 900, 4, 0.45 - i * 0.07, (g, t, v) => {
+    g.setValueAtTime(0, t); g.linearRampToValueAtTime(v, t + 0.002); g.exponentialRampToValueAtTime(0.0001, t + 0.12);
+  }));
+}
+function snare(t) {
+  noise(t, 0.3, 'highpass', 1200, 0.7, 0.7, (g, t, v) => { g.setValueAtTime(v, t); g.exponentialRampToValueAtTime(0.0001, t + 0.18); });
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(220, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.08);
+  g.gain.setValueAtTime(0.4, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  o.connect(g).connect(master); o.start(t); o.stop(t + 0.12);
+}
+function kick(t) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+  g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+  o.connect(g).connect(master); o.start(t); o.stop(t + 0.5);
+}
+function play(r, t) {
+  const row = ROWS[r];
+  if (row.type === 'bell') bell(row.f, t);
+  else if (row.type === 'sleigh') sleigh(t);
+  else if (row.type === 'snare') snare(t);
+  else kick(t);
+}
+
+// ── Transport (look-ahead scheduler) ───────────
+let playing = false, step = 0, nextTime = 0, timer, bpm = 140;
+const queue = [];
+function stepDur() { return 60 / bpm / 2; } // each step is an eighth note
+function scheduler() {
+  while (nextTime < ctx.currentTime + 0.12) {
+    for (let r = 0; r < ROWS.length; r++) if (grid[r][step]) play(r, nextTime);
+    queue.push({ step, time: nextTime });
+    nextTime += stepDur();
+    step = (step + 1) % STEPS;
+  }
+}
+function draw() {
+  if (!playing) return;
+  while (queue.length && queue[0].time <= ctx.currentTime) showStep(queue.shift().step);
+  requestAnimationFrame(draw);
+}
+const playBtn = document.getElementById('play');
+function toggle() {
+  ensureAudio();
+  playing = !playing;
+  if (playing) {
+    step = 0; nextTime = ctx.currentTime + 0.05; queue.length = 0;
+    timer = setInterval(scheduler, 25); scheduler(); draw();
+    playBtn.textContent = '■ Stop'; playBtn.classList.add('red');
+  } else {
+    clearInterval(timer); showStep(-1);
+    playBtn.textContent = '▶ Play'; playBtn.classList.remove('red');
+  }
+}
+playBtn.onclick = toggle;
+addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); toggle(); } });
+const tempo = document.getElementById('tempo');
+tempo.oninput = () => { bpm = +tempo.value; document.getElementById('bpm').textContent = bpm; };
+
+// ── Presets ─────────────────────────────────────
+function set(rowName, steps) {
+  const r = rowName in NOTE ? NOTE[rowName] : { sleigh: 8, snare: 9, kick: 10 }[rowName];
+  steps.forEach(s => grid[r][s] = true);
+}
+const PRESETS = {
+  jingle() {
+    // "Jingle bells, jingle bells, jingle all the way"
+    set('E', [0, 1, 2, 4, 5, 6, 8, 12]); set('G', [9]); set('C', [10]); set('D', [11]);
+    set('kick', [0, 8]); set('snare', [4, 12]); set('sleigh', [0, 2, 4, 6, 8, 10, 12, 14]);
+    return 140;
+  },
+  sugar() {
+    set('E', [0, 6]); set('D', [3]); set('C', [2, 8]); set('G', [10, 14]); set('A', [12]); set('C6', [15]);
+    set('kick', [0, 3, 8, 11]); set('snare', [4, 12]); set('sleigh', [2, 6, 10, 14]);
+    return 108;
+  },
+  random() {
+    const penta = ['C', 'D', 'E', 'G', 'A', 'C6'];
+    for (let s = 0; s < STEPS; s++) if (Math.random() < 0.45) set(penta[Math.random() * penta.length | 0], [s]);
+    set('kick', [0, 8].concat(Math.random() < .5 ? [6] : [10]));
+    set('snare', [4, 12]);
+    set('sleigh', [...Array(STEPS).keys()].filter(s => s % 2 === 0 || Math.random() < .2));
+    return 110 + (Math.random() * 50 | 0);
+  },
+  clear() { return null; }
+};
+function loadPreset(name) {
+  grid = ROWS.map(() => Array(STEPS).fill(false));
+  const b = PRESETS[name]();
+  if (b) { bpm = b; tempo.value = b; document.getElementById('bpm').textContent = b; }
+  paint();
+}
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => loadPreset(b.dataset.preset));
+
+// ── Share via link ──────────────────────────────
+function encode() {
+  return ROWS.map((_, r) => parseInt(grid[r].map(v => v ? 1 : 0).join(''), 2).toString(36)).join('.') + '-' + bpm;
+}
+function decode(h) {
+  const [rows, b] = h.split('-');
+  const parts = rows.split('.');
+  if (parts.length !== ROWS.length) return false;
+  grid = parts.map(p => parseInt(p, 36).toString(2).padStart(STEPS, '0').split('').map(c => c === '1'));
+  bpm = Math.max(70, Math.min(200, +b || 140)); tempo.value = bpm; document.getElementById('bpm').textContent = bpm;
+  return true;
+}
+function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
+document.getElementById('share').onclick = async () => {
+  const url = location.href.split('#')[0] + '#' + encode();
+  history.replaceState(null, '', url);
+  try {
+    if (navigator.share) await navigator.share({ title: 'My Jingle Machine beat', url });
+    else { await navigator.clipboard.writeText(url); toast('Link copied! Send it to someone.'); }
+  } catch {}
+};
+
+if (!(location.hash.length > 1 && decode(location.hash.slice(1)))) loadPreset('jingle');
+paint();
+</script>
+</body>
+</html>

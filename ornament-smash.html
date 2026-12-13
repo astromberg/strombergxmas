@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Ornament Smash · Stromberg Christmas</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎄</text></svg>">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .canvas-stage { max-width: min(480px, calc((100svh - 130px) / 1.5)); }
+  .hint { text-align: center; font-size: 14px; color: rgba(246,239,226,.65); margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar"><a class="back" href="index.html">← All games</a><span id="best" style="opacity:.75;font-size:14px"></span></div>
+  <div class="canvas-stage" id="stage">
+    <canvas id="c"></canvas>
+    <div class="overlay" id="overlay">
+      <h2 id="ovTitle">Ornament Smash</h2>
+      <p id="ovText">Pull back anywhere, aim, and let go to fling a snowball. Shatter every ornament before you run out of snowballs. Flying glass can break the ornaments next to it, and the sparking ones explode!</p>
+      <button class="btn red" id="startBtn">Let it snow</button>
+    </div>
+  </div>
+  <p class="hint">Drag down and back to aim, release to throw. A longer pull throws harder.</p>
+</div>
+<script src="snow.js"></script>
+<script src="art.js"></script>
+<script>
+{
+Art.load(['ornament', 'ornament-1', 'ornament-2', 'ornament-3', 'ornament-4', 'star', 'bomb', 'snowball', 'tree', 'slingshot']);
+// Glass shards take the colors of the hand-drawn ornament they came from
+const artColors = {};
+function colorsOf(name) {
+  if (name in artColors) return artColors[name];
+  const img = Art.get(name); if (!img) return null;
+  const c = document.createElement('canvas'); c.width = c.height = 24;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+  let d; try { d = x.getImageData(0, 0, 24, 24).data; } catch { return (artColors[name] = null); }
+  const picks = [];
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx - mn > 40 || mx < 90) picks.push(`rgb(${d[i]},${d[i + 1]},${d[i + 2]})`); }
+  return (artColors[name] = picks.length ? picks : null);
+}
+function artName(o) { if (o.kind === 'star') return Art.has('star') ? 'star' : null; if (o.kind === 'bomb') return Art.has('bomb') ? 'bomb' : null; const n = 'ornament-' + (o.ci % 4 + 1); return Art.has(n) ? n : Art.has('ornament') ? 'ornament' : null; }
+const W = 400, H = 600, FLOOR = 566, G = 0.25, BR = 8;
+const SLING = { x: 200, y: 478 };
+const MAX_PULL = 110, POWER = 0.15;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const dpr = Math.min(devicePixelRatio || 1, 2);
+cv.width = W * dpr; cv.height = H * dpr; ctx.scale(dpr, dpr);
+
+const store = { get(k) { try { return +localStorage.getItem(k) || 0; } catch { return 0; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+const GAME = 'sling';
+// One difficulty, between the old Easy and Normal
+const M = { ammo: n => Math.ceil(n * 0.65) + 2, preview: 26, sway: 0.9, chain: 0.48 };
+let best = store.get(GAME + '-best');
+const showBest = () => document.getElementById('best').textContent = best ? `Best: ${best}` : '';
+showBest();
+
+const PALETTE = ['#c8372d', '#e3b34a', '#3a6fc0', '#c9ccd6', '#2f9a6b', '#b04fa0'];
+let lit = null, flash = 0, LIGHTS = [];
+let orns, shards, sparks, ball, ammo, score, level, running, t = 0, aim = null, shotHits = 0, banner = 0, ending = 0, popups;
+
+// ── Level setup ───────────────────────────────────────────────
+// Where the hand-drawn tree actually is, read from the drawing itself
+let TM = null;
+function treeMask() {
+  if (TM !== null && TM.ok) return TM;
+  TM = { ok: false };
+  const img = Art.get('tree'); if (!img) return TM;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  const bx = W / 2 - 200, by = 50, bw = 400, bh = 470, s = Math.min(bw / img.width, bh / img.height);
+  x.drawImage(img, bx + (bw - img.width * s) / 2, by + (bh - img.height * s), img.width * s, img.height * s);
+  let d; try { d = x.getImageData(0, 0, W, H).data; } catch { return TM; }
+  const m = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) m[i] = d[i * 4 + 3] > 140 ? 1 : 0;
+  // rows that belong to the branches (skip the narrow trunk at the bottom)
+  const widths = []; let top = -1, maxW = 0;
+  for (let y = 0; y < H; y++) { let l = -1, r = -1; for (let xx = 0; xx < W; xx++) if (m[y * W + xx]) { if (l < 0) l = xx; r = xx; } widths[y] = l < 0 ? null : [l, r]; if (l >= 0) { if (top < 0) top = y; maxW = Math.max(maxW, r - l); } }
+  let bottom = top; for (let y = top; y < H; y++) if (widths[y] && widths[y][1] - widths[y][0] > maxW * 0.35) bottom = y;
+  TM = { ok: true, m, widths, top, bottom, at: (x, y) => x >= 0 && y >= 0 && x < W && y < H && m[(y | 0) * W + (x | 0)] === 1 };
+  return TM;
+}
+function inTree(x, y) {
+  const t = treeMask();
+  if (t.ok) return [[0, 0], [-15, 0], [15, 0], [0, -12], [0, 14], [-11, 10], [11, 10]].every(([dx, dy]) => t.at(x + dx, y + dy)) && y < t.bottom - 6;
+  if (y < 90 || y > 440) return false;
+  const half = 30 + (y - 90) * 0.46;
+  return Math.abs(x - W / 2) < half - 14;
+}
+function buildLevel() {
+  orns = []; shards = []; sparks = []; popups = []; lit = null; flash = 0;
+  const n = Math.min(6 + level * 2, 18);
+  let tries = 0;
+  while (orns.length < n && tries++ < 3000) {
+    const ax = 40 + Math.random() * (W - 80), ay = 80 + Math.random() * 330;
+    const len = 12 + Math.random() * 20;
+    if (!inTree(ax, ay + len)) continue;
+    if (orns.some(o => Math.hypot(o.ax - ax, o.ay + o.len - ay - len) < 44)) continue;
+    const r = 13 + Math.random() * 4;
+    const roll = Math.random();
+    const kind = level >= 2 && roll < 0.14 ? 'bomb' : level >= 2 && roll < 0.26 ? 'star' : 'ball';
+    const ci = Math.random() * PALETTE.length | 0;
+    orns.push({ ax, ay, len, r, kind, hp: kind === 'star' ? 2 : 1, c: kind === 'bomb' ? '#d23b2f' : PALETTE[ci], ci,
+      ph: Math.random() * 6.28, amp: (0.06 + Math.random() * 0.1) * M.sway * (1 + level * 0.12), kick: 0, x: ax, y: ay + len });
+  }
+  // the topper star
+  const tm = treeMask(), topY = tm.ok ? Math.max(30, tm.top - 2) : 58;
+  orns.push({ ax: W / 2, ay: topY, len: 0, r: 16, kind: 'star', hp: 2, c: '#f6d06b', ph: 0, amp: 0, kick: 0, x: W / 2, y: topY, topper: true });
+  ammo = M.ammo(orns.length);
+  newBall();
+}
+function newBall() { ball = null; }
+
+// ── Sound ─────────────────────────────────────────────────────
+let actx;
+function audio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch {} return actx; }
+function ping(f, d, vol = 0.05, type = 'sine', when = 0) {
+  const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), n = a.currentTime + when;
+  o.type = type; o.frequency.value = f;
+  g.gain.setValueAtTime(vol, n); g.gain.exponentialRampToValueAtTime(0.0001, n + d);
+  o.connect(g).connect(a.destination); o.start(n); o.stop(n + d + .02);
+}
+function shatterSound(big) {
+  const a = audio(); if (!a) return;
+  for (let i = 0; i < (big ? 9 : 6); i++) ping(1800 + Math.random() * 2600, 0.12 + Math.random() * 0.2, 0.035, 'sine', Math.random() * 0.12);
+  const len = a.sampleRate * 0.25, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  const s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  s.buffer = buf; f.type = 'highpass'; f.frequency.value = 3000; g.gain.value = big ? 0.35 : 0.2;
+  s.connect(f).connect(g).connect(a.destination); s.start();
+}
+function boomSound() {
+  const a = audio(); if (!a) return;
+  const o = a.createOscillator(), g = a.createGain(), n = a.currentTime;
+  o.frequency.setValueAtTime(120, n); o.frequency.exponentialRampToValueAtTime(30, n + 0.4);
+  g.gain.setValueAtTime(0.5, n); g.gain.exponentialRampToValueAtTime(0.0001, n + 0.5);
+  o.connect(g).connect(a.destination); o.start(n); o.stop(n + 0.55);
+}
+
+// ── Breaking things ───────────────────────────────────────────
+function shatter(o, vx = 0, vy = 0) {
+  o.dead = true;
+  const pieces = o.kind === 'star' ? 10 : 9 + (Math.random() * 4 | 0);
+  const angles = Array.from({ length: pieces }, (_, i) => (i + Math.random() * 0.6) / pieces * 6.283).sort((a, b) => a - b);
+  for (let i = 0; i < pieces; i++) {
+    const a1 = angles[i], a2 = angles[(i + 1) % pieces] + (i === pieces - 1 ? 6.283 : 0);
+    const mid = (a1 + a2) / 2, sp = 2 + Math.random() * 4;
+    const rr = o.r * (o.kind === 'star' ? (i % 2 ? 0.5 : 1) : 1);
+    shards.push({
+      x: o.x, y: o.y, vx: Math.cos(mid) * sp + vx * 0.35, vy: Math.sin(mid) * sp + vy * 0.35 - 1.5,
+      rot: 0, vr: (Math.random() - 0.5) * 0.4,
+      pts: [[0, 0], [Math.cos(a1) * rr, Math.sin(a1) * rr], [Math.cos(mid) * rr * 1.05, Math.sin(mid) * rr * 1.05], [Math.cos(a2) * rr, Math.sin(a2) * rr]],
+      c: (pal => pal ? pal[Math.random() * pal.length | 0] : o.c)(artName(o) && colorsOf(artName(o))), life: 150 + Math.random() * 60, live: 26, bounced: 0,
+    });
+  }
+  for (let i = 0; i < 16; i++) { const a = Math.random() * 6.28, s = Math.random() * 3 + 1; sparks.push({ x: o.x, y: o.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1, life: 30 + Math.random() * 20, c: Math.random() < .5 ? '#fff' : '#f6d06b' }); }
+  shotHits++;
+  const pts = (o.kind === 'star' ? 30 : o.kind === 'bomb' ? 20 : 10) * shotHits;
+  score += pts;
+  popups.push({ x: o.x, y: o.y - 10, text: `+${pts}`, life: 45 });
+  shatterSound(o.kind !== 'ball');
+  if (o.kind === 'bomb') explode(o);
+  if (o.topper) lightUp(o);
+}
+// Smashing the topper star switches on the tree's lights
+(function () {
+  const strands = [[95, 150, 60], [160, 250, 95], [235, 345, 135], [310, 430, 170]];
+  for (const [y0, y1, half] of strands) for (let k = 0; k <= 1.001; k += 1 / 12) {
+    const hw = half * 0.78, x = W / 2 - hw + k * hw * 2;
+    const y = y0 + (y1 - y0) * 0.55 + Math.sin(k * Math.PI) * 26 - (1 - Math.abs(k - .5) * 2) * 6;
+    LIGHTS.push({ x, y, c: ['#ff5a4f', '#f6d06b', '#6ba8ff', '#6bd18f', '#ff8ad8'][LIGHTS.length % 5], d: (y - 80) * 0.25 + k * 6 });
+  }
+})();
+function lightsFromDrawing() {
+  const t = treeMask(); if (!t.ok) return null;
+  const out = [], span = t.bottom - t.top;
+  [0.2, 0.4, 0.6, 0.8].forEach((f, si) => {
+    const y0 = t.top + span * f, row = t.widths[y0 | 0]; if (!row) return;
+    const l = row[0] + (row[1] - row[0]) * 0.1, r = row[1] - (row[1] - row[0]) * 0.1;
+    const n = Math.max(5, Math.round((r - l) / 22));
+    for (let k = 0; k <= n; k++) {
+      const u = k / n, x = l + (r - l) * u, y = y0 + (u - 0.5) * 10 * (si % 2 ? -1 : 1) + Math.sin(u * Math.PI) * 16;
+      if (!t.at(x, y) || !t.at(x, y - 4) || !t.at(x, y + 4)) continue;
+      out.push({ x, y, c: ['#ff5a4f', '#f6d06b', '#6ba8ff', '#6bd18f', '#ff8ad8'][out.length % 5], d: (y - t.top) * 0.25 + u * 6 });
+    }
+  });
+  return out.length ? out : null;
+}
+function lightUp(o) {
+  const fromArt = lightsFromDrawing(); if (fromArt) LIGHTS = fromArt;
+  lit = { t: 0, x: o.x, y: o.y };
+  flash = 1;
+  score += 100;
+  popups.push({ x: W / 2, y: 130, text: 'Lights on! +100', life: 90, big: true });
+  [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => ping(f, 0.5, 0.05, 'sine', 0.15 + i * 0.07));
+  for (let i = 0; i < 60; i++) { const a = Math.random() * 6.28, s = Math.random() * 5 + 1; sparks.push({ x: o.x, y: o.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 2, life: 50 + Math.random() * 40, c: ['#fff', '#f6d06b', '#ffe9a8'][i % 3] }); }
+}
+function explode(o) {
+  boomSound();
+  sparks.push({ ring: true, x: o.x, y: o.y, life: 22 });
+  for (const p of orns) {
+    if (p.dead || p === o) continue;
+    const d = Math.hypot(p.x - o.x, p.y - o.y);
+    if (d < 85) { const nx = (p.x - o.x) / (d || 1), ny = (p.y - o.y) / (d || 1); setTimeout(() => { if (!p.dead) hit(p, nx * 6, ny * 6, true); }, 60 + d * 1.5); }
+    else if (d < 140) p.kick += 0.5;
+  }
+}
+function hit(o, vx, vy, force) {
+  if (o.dead) return;
+  o.hp -= force ? 2 : 1;
+  if (o.hp <= 0) shatter(o, vx, vy);
+  else { o.kick += 0.8; o.flash = 12; ping(1400, 0.2, 0.05); }
+}
+
+// ── Update ────────────────────────────────────────────────────
+function launch(dx, dy) {
+  if (ball || ammo <= 0 || !running) return;
+  ammo--;
+  shotHits = 0;
+  ball = { x: SLING.x, y: SLING.y - 22, vx: -dx * POWER, vy: -dy * POWER, age: 0, rest: 0 };
+  ping(220, 0.15, 0.05, 'triangle'); ping(330, 0.1, 0.03, 'triangle', 0.03);
+}
+
+function update(dt) {
+  t += dt;
+  for (const o of orns) {
+    if (o.dead) continue;
+    o.kick *= Math.pow(0.97, dt);
+    const ang = Math.sin(t * 0.03 + o.ph) * (o.amp + o.kick * 0.25) + Math.sin(t * 0.11 + o.ph) * o.kick * 0.3;
+    o.x = o.ax + Math.sin(ang) * o.len; o.y = o.ay + Math.cos(ang) * o.len;
+    if (o.flash) o.flash -= dt;
+  }
+  if (ball) {
+    const steps = 3;
+    for (let s = 0; s < steps; s++) {
+      const d = dt / steps;
+      ball.vy += G * d; ball.x += ball.vx * d; ball.y += ball.vy * d;
+      if (ball.x < BR) { ball.x = BR; ball.vx = Math.abs(ball.vx) * 0.7; }
+      if (ball.x > W - BR) { ball.x = W - BR; ball.vx = -Math.abs(ball.vx) * 0.7; }
+      if (ball.y > FLOOR - BR) { ball.y = FLOOR - BR; ball.vy = -Math.abs(ball.vy) * 0.35; ball.vx *= 0.8; if (Math.abs(ball.vy) < 1) ball.vy = 0; }
+      for (const o of orns) {
+        if (o.dead) continue;
+        if (Math.hypot(ball.x - o.x, ball.y - o.y) < o.r + BR) {
+          const vx = ball.vx, vy = ball.vy;
+          if (o.hp > 1 && !o.dead) {
+            // tough ornament: bounce off
+            const nx = (ball.x - o.x), ny = (ball.y - o.y), nd = Math.hypot(nx, ny) || 1;
+            const dot = (ball.vx * nx + ball.vy * ny) / nd;
+            if (dot < 0) { ball.vx -= 1.6 * dot * nx / nd; ball.vy -= 1.6 * dot * ny / nd; }
+            ball.x = o.x + nx / nd * (o.r + BR + 1); ball.y = o.y + ny / nd * (o.r + BR + 1);
+          } else { ball.vx *= 0.85; ball.vy *= 0.85; }
+          hit(o, vx, vy);
+        }
+      }
+    }
+    ball.age += dt;
+    if (ball.vy === 0 && Math.abs(ball.vx) < 0.4) ball.rest += dt;
+    if (ball.y > H + 40 || ball.rest > 30 || ball.age > 600) { ball = null; checkEnd(); }
+  }
+  // shards: gravity, floor bounce, and they can break other ornaments while fast
+  for (const s of shards) {
+    s.vy += G * 0.9 * dt; s.x += s.vx * dt; s.y += s.vy * dt; s.rot += s.vr * dt; s.life -= dt; if (s.live > 0) s.live -= dt;
+    if (s.y > FLOOR - 2) { s.y = FLOOR - 2; s.vy = -Math.abs(s.vy) * 0.3; s.vx *= 0.7; s.vr *= 0.6; if (s.bounced++ < 1 && Math.abs(s.vy) > 1) ping(3000 + Math.random() * 2000, 0.05, 0.012); }
+    if (s.x < 0 || s.x > W) s.vx *= -0.6;
+    if (s.live > 0 && Math.hypot(s.vx, s.vy) > 3) {
+      for (const o of orns) {
+        if (o.dead) continue;
+        if (Math.hypot(s.x - o.x, s.y - o.y) < o.r + 2 && Math.random() < M.chain) { s.live = 0; hit(o, s.vx, s.vy); break; }
+      }
+    }
+  }
+  shards = shards.filter(s => s.life > 0);
+  for (const p of sparks) { if (!p.ring) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 0.08 * dt; } p.life -= dt; }
+  sparks = sparks.filter(p => p.life > 0);
+  for (const p of popups) { p.y -= 0.6 * dt; p.life -= dt; }
+  popups = popups.filter(p => p.life > 0);
+  if (banner > 0) banner -= dt;
+  if (lit) lit.t += dt;
+  if (flash > 0) flash = Math.max(0, flash - 0.03 * dt);
+  if (ending > 0) { ending -= dt; if (ending <= 0) finishCheck(); }
+  if (!ball && orns.every(o => o.dead) && ending <= 0 && running) { ending = 50; }
+}
+function checkEnd() { if (orns.some(o => !o.dead) && ammo <= 0) ending = 70; }
+function finishCheck() {
+  if (!running) return;
+  if (orns.every(o => o.dead)) {
+    const bonus = ammo * 50;
+    score += bonus;
+    popups.push({ x: W / 2, y: 300, text: bonus ? `Tree cleared! +${bonus}` : 'Tree cleared!', life: 80, big: true });
+    [784, 988, 1175, 1568].forEach((f, i) => ping(f, 0.3, 0.06, 'sine', i * 0.09));
+    level++; buildLevel(); banner = 90;
+  } else if (ammo <= 0 && !ball) gameOver();
+}
+
+// ── Drawing ───────────────────────────────────────────────────
+function draw() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1a2e4a'); g.addColorStop(1, '#34507a');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(246,208,107,.05)'; ctx.beginPath(); ctx.arc(W / 2, 260, 230, 0, 6.28); ctx.fill();
+
+  // tree
+  if (!Art.draw(ctx, 'tree', W / 2 - 200, 50, 400, 470)) {
+    ctx.fillStyle = '#5a3a25'; ctx.fillRect(W / 2 - 16, 440, 32, 50);
+    ctx.fillStyle = '#b8402f'; ctx.fillRect(W / 2 - 34, 480, 68, 28);
+    ctx.fillStyle = '#e3b34a'; ctx.fillRect(W / 2 - 34, 490, 68, 6);
+    for (const [top, bot, half] of [[60, 190, 70], [130, 300, 115], [220, 390, 155], [300, 450, 190]]) {
+      ctx.fillStyle = '#1f6b45'; ctx.beginPath(); ctx.moveTo(W / 2, top); ctx.lineTo(W / 2 + half, bot); ctx.lineTo(W / 2 - half, bot); ctx.fill();
+      ctx.fillStyle = '#185a39'; ctx.beginPath(); ctx.moveTo(W / 2, top); ctx.lineTo(W / 2 + half, bot); ctx.lineTo(W / 2, bot); ctx.fill();
+    }
+  }
+  // floor
+  ctx.fillStyle = '#e9eef6'; ctx.fillRect(0, FLOOR, W, H - FLOOR);
+  ctx.fillStyle = '#d3dcea'; ctx.fillRect(0, FLOOR, W, 3);
+
+  // tree lights + light rays after the star is smashed
+  if (lit) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    if (lit.t < 140) {
+      const k = lit.t / 140;
+      ctx.translate(lit.x, lit.y); ctx.rotate(lit.t * 0.01);
+      for (let i = 0; i < 12; i++) {
+        ctx.rotate(Math.PI / 6);
+        const gr = ctx.createLinearGradient(0, 0, 0, 420);
+        gr.addColorStop(0, `rgba(255,230,150,${0.13 * (1 - k)})`); gr.addColorStop(1, 'rgba(255,230,150,0)');
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.lineTo(40, 420); ctx.lineTo(-40, 420); ctx.fill();
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    for (const L of LIGHTS) {
+      if (lit.t < L.d) continue;
+      const on = Math.min(1, (lit.t - L.d) / 8);
+      const tw = 0.65 + 0.35 * Math.sin(t * 0.12 + L.d);
+      const r = 14 * on;
+      const gl = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, r);
+      gl.addColorStop(0, L.c); gl.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.55 * tw * on; ctx.fillStyle = gl; ctx.fillRect(L.x - r, L.y - r, r * 2, r * 2);
+      ctx.globalAlpha = on; ctx.fillStyle = L.c; ctx.beginPath(); ctx.arc(L.x, L.y, 2.8, 0, 6.28); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // ornaments
+  for (const o of orns) {
+    if (o.dead) continue;
+    if (o.len) { ctx.strokeStyle = 'rgba(230,215,170,.7)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(o.ax, o.ay); ctx.lineTo(o.x, o.y - o.r); ctx.stroke(); }
+    ctx.save(); ctx.translate(o.x, o.y);
+    if (o.flash > 0) ctx.globalAlpha = 0.6 + 0.4 * Math.sin(o.flash);
+    if (o.kind === 'star') { if (!Art.drawOutlined(ctx, 'star', -o.r - 2, -o.r - 2, o.r * 2 + 4, o.r * 2 + 4, '#ffffff', 1.6, 0.55)) drawStar(0, 0, o.r + 2, o.hp > 1 ? '#f6d06b' : '#c9a23e', o.hp === 1); }
+    else if (o.kind === 'bomb') { if (!Art.drawOutlined(ctx, 'bomb', -o.r - 2, -o.r - 6, o.r * 2 + 4, o.r * 2 + 8, '#ffffff', 1.6, 0.55)) drawBauble(o, true); }
+    else { const k = 1.25, w = (o.r * 2 + 4) * k, h = (o.r * 2 + 8) * k; if (!(Art.drawOutlined(ctx, 'ornament-' + (o.ci % 4 + 1), -w / 2, -h / 2 - 3, w, h, '#ffffff', 1.6, 0.55) || Art.drawOutlined(ctx, 'ornament', -w / 2, -h / 2 - 3, w, h, '#ffffff', 1.6, 0.55))) drawBauble(o, false); }
+    ctx.restore();
+  }
+
+  // shards
+  for (const s of shards) {
+    ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.rot);
+    ctx.globalAlpha = Math.min(1, s.life / 40);
+    ctx.fillStyle = s.c; ctx.beginPath(); s.pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(s.pts[1][0], s.pts[1][1]); ctx.lineTo(s.pts[2][0], s.pts[2][1]); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  for (const p of sparks) {
+    if (p.ring) { const k = 1 - p.life / 22; ctx.strokeStyle = `rgba(255,200,90,${1 - k})`; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(p.x, p.y, 10 + k * 80, 0, 6.28); ctx.stroke(); continue; }
+    ctx.globalAlpha = Math.min(1, p.life / 20); ctx.fillStyle = p.c; ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+  }
+  ctx.globalAlpha = 1;
+
+  // aiming guide
+  if (aim && !ball && ammo > 0) {
+    let x = SLING.x, y = SLING.y - 22, vx = -aim.dx * POWER, vy = -aim.dy * POWER;
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = 'rgba(15,25,55,.9)'; ctx.lineWidth = 1.6;
+    for (let i = 0; i < M.preview * 3; i++) {
+      vy += G; x += vx; y += vy;
+      if (x < BR || x > W - BR) vx = -vx * 0.7;
+      if (i % 3 === 2) { const k = i / (M.preview * 3); ctx.globalAlpha = 1 - k * 0.55; ctx.beginPath(); ctx.arc(x, y, 3.4 - k * 1.2, 0, 6.28); ctx.fill(); ctx.stroke(); }
+      if (y > FLOOR) break;
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // slingshot
+  const bx = SLING.x + (aim && !ball ? aim.dx * 0.6 : 0), by = Math.min(FLOOR - BR - 2, SLING.y - 22 + (aim && !ball ? aim.dy * 0.6 : 0));
+  const showBall = !ball && ammo > 0 && running;
+  const slingArt = Art.drawOutlined(ctx, 'slingshot', SLING.x - 30, SLING.y - 34, 60, 80, '#000000', 0.5, 1);
+  if (!slingArt) {
+    ctx.strokeStyle = '#6e4a2a'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(SLING.x, SLING.y + 40); ctx.lineTo(SLING.x, SLING.y + 4); ctx.lineTo(SLING.x - 18, SLING.y - 24); ctx.moveTo(SLING.x, SLING.y + 4); ctx.lineTo(SLING.x + 18, SLING.y - 24); ctx.stroke();
+  }
+  if (showBall) {
+    ctx.strokeStyle = '#c8372d'; ctx.lineWidth = 3;
+    const tipY = slingArt ? SLING.y - 28 : SLING.y - 24, tipX = slingArt ? 24 : 18;
+    ctx.beginPath(); ctx.moveTo(SLING.x - tipX, tipY); ctx.lineTo(bx, by); ctx.lineTo(SLING.x + tipX, tipY); ctx.stroke();
+    drawSnowball(bx, by);
+  }
+  if (ball) drawSnowball(ball.x, ball.y);
+
+  // popups
+  ctx.textAlign = 'center';
+  for (const p of popups) { ctx.globalAlpha = Math.min(1, p.life / 20); ctx.fillStyle = '#f6d06b'; ctx.font = p.big ? 'bold 26px Georgia, serif' : 'bold 16px system-ui'; ctx.fillText(p.text, p.x, p.y); }
+  ctx.globalAlpha = 1;
+
+  if (flash > 0) { ctx.fillStyle = `rgba(255,245,210,${flash * 0.22})`; ctx.fillRect(0, 0, W, H); }
+  // HUD
+  ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.fillRect(0, 0, W, 40);
+  ctx.fillStyle = '#fff'; ctx.font = '600 18px system-ui';
+  ctx.textAlign = 'left'; ctx.fillText(`${score}`, 14, 27);
+  ctx.textAlign = 'center'; ctx.fillText(`Tree ${level}`, W / 2, 27);
+  ctx.textAlign = 'right';
+  if (Art.has('snowball')) { ctx.fillText(`× ${ammo}`, W - 12, 27); const tw = ctx.measureText(`× ${ammo}`).width; Art.draw(ctx, 'snowball', W - 18 - tw - 20, 8, 20, 22); }
+  else ctx.fillText(`❄️ × ${ammo}`, W - 12, 27);
+  if (running && !ball && ammo > 0 && !aim && t < 400 && level === 1) { ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = '600 15px system-ui'; ctx.fillText('Pull back and let go', SLING.x, SLING.y - 50); }
+  if (banner > 0) { ctx.globalAlpha = Math.min(1, banner / 30); ctx.fillStyle = '#f6d06b'; ctx.font = 'bold 30px Georgia, serif'; ctx.textAlign = 'center'; ctx.fillText(`Tree ${level}!`, W / 2, 250); ctx.globalAlpha = 1; }
+}
+function drawBauble(o, bomb) {
+  const r = o.r;
+  ctx.fillStyle = '#bfa76a'; ctx.fillRect(-4, -r - 4, 8, 6);
+  ctx.fillStyle = o.c; ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.28); ctx.fill();
+  if (bomb) {
+    ctx.strokeStyle = '#2b1d16'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(4, -r - 3); ctx.quadraticCurveTo(10, -r - 10, 8, -r - 14); ctx.stroke();
+    const f = Math.sin(t * 0.6) > 0; ctx.fillStyle = f ? '#ffe27a' : '#ff8a3c'; ctx.beginPath(); ctx.arc(8, -r - 15, f ? 3 : 2.2, 0, 6.28); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.fillText('✸', 0, 4);
+  } else {
+    ctx.fillStyle = 'rgba(0,0,0,.13)'; ctx.fillRect(-r + 1, -2, r * 2 - 2, 4);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(-r + 2, 4, r * 2 - 4, 2);
+  }
+  ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.beginPath(); ctx.arc(-r * 0.35, -r * 0.35, r * 0.28, 0, 6.28); ctx.fill();
+}
+function drawStar(x, y, r, c, cracked) {
+  ctx.fillStyle = c; ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+  ctx.fill();
+  if (cracked) { ctx.strokeStyle = 'rgba(80,50,10,.6)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x - 4, y - 8); ctx.lineTo(x + 1, y - 1); ctx.lineTo(x - 2, y + 4); ctx.lineTo(x + 4, y + 9); ctx.stroke(); }
+}
+function drawSnowball(x, y) {
+  if (Art.draw(ctx, 'snowball', x - BR - 1, y - BR - 1, BR * 2 + 2, BR * 2 + 2)) return;
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, BR, 0, 6.28); ctx.fill();
+  ctx.fillStyle = '#dbe6f5'; ctx.beginPath(); ctx.arc(x + 2, y + 2, BR * .55, 0, 6.28); ctx.fill();
+}
+
+let last = 0;
+function loop(now) {
+  const dt = Math.min(2.5, (now - last) / 16.667 || 1); last = now;
+  if (running) update(dt); else t += dt;
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ── Game flow ─────────────────────────────────────────────────
+const overlay = document.getElementById('overlay');
+function start() { audio(); score = 0; level = 1; running = true; buildLevel(); overlay.classList.add('hidden'); }
+function gameOver() {
+  running = false;
+  const left = orns.filter(o => !o.dead).length;
+  const isBest = score > best;
+  if (isBest) { best = score; store.set(GAME + '-best', best); showBest(); }
+  document.getElementById('ovTitle').textContent = isBest ? 'New record! 🎉' : 'Out of snowballs!';
+  document.getElementById('ovText').textContent = `You scored ${score} and reached tree ${level}` + (left ? ` (${left} ornament${left > 1 ? 's' : ''} survived).` : '.') + (isBest ? '' : ` Your best is ${best}.`);
+  document.getElementById('startBtn').textContent = 'Play again';
+  setTimeout(() => overlay.classList.remove('hidden'), 300);
+}
+
+// ── Input: pull back anywhere ─────────────────────────────────
+const stage = document.getElementById('stage');
+let drag = null;
+function local(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H }; }
+stage.addEventListener('pointerdown', e => {
+  if (!running || ball || ammo <= 0) return;
+  e.preventDefault(); stage.setPointerCapture(e.pointerId);
+  drag = local(e); aim = { dx: 0, dy: 0 };
+});
+stage.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const p = local(e);
+  let dx = p.x - drag.x, dy = p.y - drag.y;
+  const d = Math.hypot(dx, dy);
+  if (d > MAX_PULL) { dx *= MAX_PULL / d; dy *= MAX_PULL / d; }
+  aim = { dx, dy };
+});
+const release = () => {
+  if (!drag) return;
+  drag = null;
+  if (aim && Math.hypot(aim.dx, aim.dy) > 12) launch(aim.dx, aim.dy);
+  aim = null;
+};
+stage.addEventListener('pointerup', release);
+stage.addEventListener('pointercancel', () => { drag = null; aim = null; });
+document.getElementById('startBtn').onclick = e => { e.stopPropagation(); start(); };
+addEventListener('keydown', e => { if (e.code === 'Space' && !running) { e.preventDefault(); start(); } });
+
+
+score = 0; level = 1; buildLevel();
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

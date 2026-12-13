@@ -1,0 +1,87 @@
+HAND-DRAWN ART FOR STROMBERGXMAS.COM
+====================================
+
+Save each drawing as a PNG with the exact file name below and put it in the
+"art" folder. When the site is uploaded, that piece switches to your drawing.
+Anything you don't draw keeps the built-in version, so do as many or as few
+as you like, in any order.
+
+HOW TO MAKE THE FILES
+  • The background must be see-through (a transparent PNG), or you'll get a
+    white box around it. The one exception is wrapping paper (see Gift Tower).
+  • On paper: draw with a dark pen or marker, color it in, and take a
+    straight-on photo in good light. Open it in Photopea (photopea.com, free
+    in the browser), click the white paper with the Magic Wand, press Delete,
+    then File > Export As > PNG.
+  • On a tablet: draw on a transparent layer and export as PNG.
+  • Crop close around the drawing. Exact size doesn't matter: drawings are
+    scaled to fit and keep their own proportions. The sizes are a good target.
+  • Things stand on the bottom edge of the image: feet, table legs and tree
+    trunks should touch the bottom.
+  • Bold outlines and big shapes work best. Most of these show up small.
+
+
+1. HOME PAGE ICONS (these replace the emoji on the cards)
+   Square, about 256 x 256. Draw anything that says "this game."
+   icon-connections.png      Christmas Connections     (now 🧩)
+   icon-jingle-words.png     Wordle Wonderland         (now ⛄)
+   icon-gift-tower.png       Gift Tower                (now 🎁)
+   icon-ornament-smash.png   Ornament Smash            (now 🎄)
+   icon-snow-globe.png       Snow Globe                (now ❄️)
+   icon-jingle-machine.png   Jingle Machine            (now 🔔)
+
+
+2. GIFT TOWER
+   wrap-1.png … wrap-8.png
+                  WRAPPING PAPER. Draw a square of wrapping-paper pattern
+                  (stars, candy canes, holly, stripes, dots, snowflakes...).
+                  Fill the whole square edge to edge with NO see-through
+                  background, so it can repeat like real paper. ~256 x 256.
+                  Any number from 1 to 8 works; the tower cycles through
+                  whichever ones exist. The ribbon is still added on top.
+   bow.png        A bow for the top present, seen from the front      ~200 x 120
+   table.png      The little wooden table the tower starts on, from
+                  the front, long and low                              ~400 x 80
+   window.png     The living-room window with a night view             ~200 x 240
+   room-tree.png  The Christmas tree in the corner of the room,
+                  tall and thin, star on top                           ~240 x 500
+   cloud.png      A puffy cloud (passes by as the tower gets high)     ~300 x 120
+   moon.png       The moon (shows up near the top)                     ~200 x 200
+   sparkle.png    A little sparkle, shown next to "3 perfect"          ~80 x 80
+                  (replaces ✨)
+
+
+3. ORNAMENT SMASH
+   tree.png       A big BARE Christmas tree in a pot or stand. No
+                  ornaments or lights: those go on top of it. Leave
+                  the top point empty for the star. Tall, fills the
+                  frame.                                               ~800 x 940
+   ornament.png   One round ornament with its little metal cap         ~140 x 160
+                  …or draw up to four different ones:
+                  ornament-1.png  ornament-2.png  ornament-3.png  ornament-4.png
+                  (They still break into glass pieces in the
+                  ornament's color, so a solid main color works best.)
+   star.png       The gold star (the topper, and the tough ones
+                  that take two hits)                                  ~150 x 150
+   bomb.png       The exploding ornament: a red bauble with a lit fuse ~140 x 180
+   slingshot.png  A wooden Y-shaped slingshot, standing upright
+                  (the rubber band is added by the game)               ~240 x 320
+   snowball.png   A snowball. Also replaces the ❄️ in the snowball
+                  counter at the top.                                  ~80 x 80
+
+
+4. SNOW GLOBE
+   cabin.png          The cabin inside the globe, sitting on the snow   ~520 x 490
+   globe-tree.png     A snowy pine tree. Used for all the trees in the
+                      globe; the far-away ones are shown faded.         ~200 x 220
+   globe-moon.png     The moon in the globe's sky                       ~150 x 150
+   globe-base.png     The wooden stand the globe sits on, from the
+                      front. Wide and short.                            ~760 x 200
+   mode-snow.png      Small icons for the Snow / Glitter / Confetti
+   mode-glitter.png   button (replace ❄️ ✨ 🎉)                          ~80 x 80
+   mode-confetti.png
+
+
+IF YOU ONLY DRAW A FEW
+  The six home-page icons, two or three wrapping papers, the bare tree for
+  Ornament Smash, and the cabin. Those are the things people look at most.
